@@ -109,6 +109,27 @@ target_link_libraries(thj_core PUBLIC
 
 thj_enable_warnings(thj_core)
 
+add_library(thj_platform STATIC
+    src/platform/input/SdlInputTranslation.cpp
+    src/platform/input/SdlGamepadManager.cpp
+    src/platform/input/SdlInputAdapter.cpp
+)
+
+target_include_directories(thj_platform PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+target_compile_features(thj_platform PUBLIC
+    cxx_std_23
+)
+
+target_link_libraries(thj_platform PUBLIC
+    thj_core
+    SDL3::SDL3
+)
+
+thj_enable_warnings(thj_platform)
+
 add_executable(thj_client
     src/client/main.cpp
     src/application/Application.cpp
@@ -117,6 +138,7 @@ add_executable(thj_client
 
 target_link_libraries(thj_client PRIVATE
     thj_core
+    thj_platform
     SDL3::SDL3
 )
 

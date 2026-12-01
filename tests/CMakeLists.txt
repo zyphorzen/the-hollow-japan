@@ -48,9 +48,33 @@ target_link_libraries(thj_tests PRIVATE
 
 thj_enable_warnings(thj_tests)
 
+add_executable(thj_platform_tests
+    unit/platform/input/SdlInputTranslationTests.cpp
+    unit/platform/input/SdlGamepadManagerTests.cpp
+    unit/platform/input/SdlInputAdapterTests.cpp
+)
+
+target_include_directories(thj_platform_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+target_link_libraries(thj_platform_tests PRIVATE
+    thj_platform
+    Catch2::Catch2WithMain
+)
+
+thj_enable_warnings(thj_platform_tests)
+
 include(Catch)
 
 catch_discover_tests(
     thj_tests
     DISCOVERY_MODE PRE_TEST
+    PROPERTIES LABELS core
+)
+
+catch_discover_tests(
+    thj_platform_tests
+    DISCOVERY_MODE PRE_TEST
+    PROPERTIES LABELS platform
 )

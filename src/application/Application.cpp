@@ -1,9 +1,14 @@
+
 #include "application/Application.hpp"
 
+#include "core/math/FixedPoint.hpp"
 #include "simulation/Components.hpp"
+
+#include <SDL3/SDL.h>
 
 #include <chrono>
 #include <cmath>
+#include <memory>
 #include <stdexcept>
 #include <string>
 
@@ -14,35 +19,44 @@ namespace {
 constexpr int kWindowWidth = 960;
 constexpr int kWindowHeight = 540;
 
-constexpr float kDemoEntitySize = 16.0F;
+constexpr float kEntitySize = 16.0F;
 
-constexpr const char *kWindowTitle = "The Hollow Japan";
+constexpr auto kStatisticsInterval = std::chrono::seconds{1};
 
-constexpr auto kStatsInterval = std::chrono::seconds{1};
+void requireSdlSuccess(bool result, const char *operation) {
+    if (!result) {
+        throw std::runtime_error(std::string{operation} + ": " + SDL_GetError());
+    }
+}
 
 } // namespace
 
 void Application::WindowDeleter::operator()(SDL_Window *window) const noexcept {
-    SDL_DestroyWindow(window);
+    if (window != nullptr) {
+        SDL_DestroyWindow(window);
+    }
 }
 
 void Application::RendererDeleter::operator()(SDL_Renderer *renderer) const noexcept {
-    SDL_DestroyRenderer(renderer);
+    if (renderer != nullptr) {
+        SDL_DestroyRenderer(renderer);
+    }
 }
 
 Application::Application(core::Logger &logger) : logger_(logger) {
+    logger_.get().info("Initializing The Hollow Japan");
 
-    window_.reset(SDL_CreateWindow(kWindowTitle, kWindowWidth, kWindowHeight,
+    window_.reset(SDL_CreateWindow("The Hollow Japan", kWindowWidth, kWindowHeight,
                                    SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY));
 
     if (!window_) {
-        throw std::runtime_error(std::string("Failed to create window: ") + SDL_GetError());
+        throw std::runtime_error(std::string{"SDL_CreateWindow failed: "} + SDL_GetError());
     }
 
     renderer_.reset(SDL_CreateRenderer(window_.get(), nullptr));
 
     if (!renderer_) {
-        throw std::runtime_error(std::string("Failed to create renderer: ") + SDL_GetError());
+        throw std::runtime_error(std::string{"SDL_CreateRenderer failed: "} + SDL_GetError());
     }
 
     vsyncEnabled_ = SDL_SetRenderVSync(renderer_.get(), 1);
@@ -51,48 +65,56 @@ Application::Application(core::Logger &logger) : logger_(logger) {
         logger_.get().warn("VSync unavailable: {}", SDL_GetError());
     }
 
+    const auto windowId = SDL_GetWindowID(window_.get());
+
+    if (windowId == 0) {
+        throw std::runtime_error(std::string{"SDL_GetWindowID failed: "} + SDL_GetError());
+    }
+
+    const bool initiallyFocused = (SDL_GetWindowFlags(window_.get()) & SDL_WINDOW_INPUT_FOCUS) != 0;
+
+    inputAdapter_ = std::make_unique<platform::SdlInputAdapter>(windowId, initiallyFocused);
+
+    const auto discovered = inputAdapter_->discoverGamepads();
+
+    logger_.get().info("SDL input adapter initialized: "
+                       "window={}, focused={}, gamepads={}",
+                       windowId, initiallyFocused, discovered);
+
+    if (const auto primary = inputAdapter_->primaryGamepad(); primary.has_value()) {
+        logger_.get().info("Primary gamepad: {}", *primary);
+    } else {
+        logger_.get().info("No primary gamepad connected");
+    }
+
     const char *videoDriver = SDL_GetCurrentVideoDriver();
 
     const char *rendererName = SDL_GetRendererName(renderer_.get());
 
-    logger_.get().info("The Hollow Japan initialized");
-    logger_.get().info("Video driver: {}", videoDriver ? videoDriver : "unknown");
-    logger_.get().info("Renderer: {}", rendererName ? rendererName : "unknown");
-    logger_.get().info("VSync: {}", vsyncEnabled_ ? "enabled" : "disabled");
+    logger_.get().info("Video driver: {}", videoDriver != nullptr ? videoDriver : "unknown");
+
+    logger_.get().info("Renderer: {}", rendererName != nullptr ? rendererName : "unknown");
+
+    logger_.get().info("VSync: {}", vsyncEnabled_);
+
     logger_.get().info("Simulation frequency: {} Hz", core::kSimulationHz);
 
     initializeSimulationDemo();
-}
 
-void Application::initializeSimulationDemo() {
-    const core::Position2 initialPosition{core::FixedPoint::fromPixels(32),
-                                          core::FixedPoint::fromPixels(64)};
-
-    const auto entity = world_.queueCreate();
-
-    world_.queueEmplace<simulation::TransformComponent>(entity, initialPosition, initialPosition);
-
-    world_.queueEmplace<simulation::VelocityComponent>(entity, core::FixedPoint::fromPixels(40),
-                                                       core::FixedPoint::fromPixels(0));
-
-    world_.queueEmplace<simulation::LifetimeComponent>(entity, core::u64{600});
-
-    logger_.get().info("Simulation demo queued: "
-                       "speed=40 px/s, lifetime=600 ticks");
+    logger_.get().info("Application initialization completed");
 }
 
 int Application::run() {
+    logger_.get().info("Entering application main loop");
+
     auto previousTime = core::MonotonicClock::now();
 
     while (running_) {
         const auto currentTime = core::MonotonicClock::now();
 
-        const auto elapsed =
-            std::chrono::duration_cast<core::Nanoseconds>(currentTime - previousTime);
+        auto elapsed = std::chrono::duration_cast<core::Nanoseconds>(currentTime - previousTime);
 
         previousTime = currentTime;
-
-        pauseChanged_ = false;
 
         processEvents();
 
@@ -100,9 +122,13 @@ int Application::run() {
             break;
         }
 
-        const auto simulationDelta = pauseChanged_ ? core::Nanoseconds::zero() : elapsed;
+        if (pauseChanged_) {
+            elapsed = core::Nanoseconds::zero();
 
-        timestep_.beginFrame(simulationDelta);
+            pauseChanged_ = false;
+        }
+
+        timestep_.beginFrame(elapsed);
 
         while (timestep_.hasPendingTick()) {
             const auto tick = timestep_.nextTick();
@@ -123,8 +149,7 @@ int Application::run() {
         }
     }
 
-    logger_.get().info("Application shutting down at simulation tick {}",
-                       world_.currentTick().value);
+    logger_.get().info("Application main loop terminated");
 
     return 0;
 }
@@ -133,147 +158,220 @@ void Application::processEvents() {
     SDL_Event event{};
 
     while (SDL_PollEvent(&event)) {
+
+        const bool inputAccepted = inputAdapter_->processEvent(event);
+
+        if (event.type == SDL_EVENT_KEY_DOWN && !inputAccepted) {
+            continue;
+        }
+
         switch (event.type) {
         case SDL_EVENT_QUIT:
-        case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
             running_ = false;
             break;
 
-        case SDL_EVENT_KEY_DOWN:
-            if (event.key.key == SDLK_ESCAPE) {
+        case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+            if (event.window.windowID == inputAdapter_->windowId()) {
                 running_ = false;
             }
 
-            if (event.key.key == SDLK_Q && !event.key.repeat) {
+            break;
+
+        case SDL_EVENT_KEY_DOWN:
+            if (event.key.repeat) {
+                break;
+            }
+
+            switch (event.key.scancode) {
+            case SDL_SCANCODE_ESCAPE:
+                running_ = false;
+                break;
+
+            case SDL_SCANCODE_Q:
                 togglePause();
+                break;
+
+            default:
+                break;
             }
 
             break;
 
         case SDL_EVENT_WINDOW_RESIZED:
-            logger_.get().debug("Window resized: {}x{}", event.window.data1, event.window.data2);
+            if (event.window.windowID == inputAdapter_->windowId()) {
+                logger_.get().info("Window resized: {}x{}", event.window.data1, event.window.data2);
+            }
+
+            break;
+
+        case SDL_EVENT_WINDOW_FOCUS_LOST:
+            if (event.window.windowID == inputAdapter_->windowId()) {
+                logger_.get().info("Window focus lost");
+            }
+
+            break;
+
+        case SDL_EVENT_WINDOW_FOCUS_GAINED:
+            if (event.window.windowID == inputAdapter_->windowId()) {
+                logger_.get().info("Window focus gained");
+            }
+
             break;
 
         default:
             break;
         }
+
+        if (!running_) {
+            break;
+        }
     }
 }
 
+void Application::initializeSimulationDemo() {
+    using core::FixedPoint;
+
+    using simulation::LifetimeComponent;
+    using simulation::TransformComponent;
+    using simulation::VelocityComponent;
+
+    const auto entity = world_.queueCreate();
+
+    const core::Position2 position{FixedPoint::fromPixels(32), FixedPoint::fromPixels(64)};
+
+    world_.queueEmplace<TransformComponent>(entity, TransformComponent{position, position});
+
+    world_.queueEmplace<VelocityComponent>(
+        entity, VelocityComponent{FixedPoint::fromPixels(40), FixedPoint::fromPixels(0), 0, 0});
+
+    world_.queueEmplace<LifetimeComponent>(entity, LifetimeComponent{600});
+
+    logger_.get().info("Simulation demo queued: "
+                       "position=(32,64), "
+                       "velocity=(40,0), "
+                       "lifetime=600 ticks");
+}
+
 void Application::fixedUpdate(core::SimulationTick tick) {
+
     const auto report = world_.step(tick);
 
     snapRender_ = false;
 
-    if (report.beginBarrier.total() > 0) {
-        logger_.get().debug("Begin barrier | Tick: {} | "
-                            "Applied: {} | Skipped: {}",
-                            tick.value, report.beginBarrier.applied, report.beginBarrier.skipped);
-    }
-
-    if (report.endBarrier.total() > 0) {
-        logger_.get().debug("End barrier | Tick: {} | "
-                            "Applied: {} | Skipped: {}",
-                            tick.value, report.endBarrier.applied, report.endBarrier.skipped);
+    if (report.beginBarrier.total() > 0 || report.endBarrier.total() > 0) {
+        logger_.get().debug("Simulation tick {}: "
+                            "begin commands={}, "
+                            "end commands={}, "
+                            "alive entities={}",
+                            tick.value, report.beginBarrier.total(), report.endBarrier.total(),
+                            world_.registry().aliveCount());
     }
 }
 
-void Application::render(double interpolationAlpha) {
-    const bool paused = timestep_.isPaused();
+void Application::render(double alpha) {
 
-    const Uint8 red = paused ? 42 : 22;
-    const Uint8 green = paused ? 30 : 24;
-    const Uint8 blue = paused ? 44 : 32;
+    const double renderAlpha = timestep_.isPaused() || snapRender_ ? 1.0 : alpha;
 
-    if (!SDL_SetRenderDrawColor(renderer_.get(), red, green, blue, 255) ||
-        !SDL_RenderClear(renderer_.get())) {
-        throw std::runtime_error(std::string("Render clear failed: ") + SDL_GetError());
+    if (timestep_.isPaused()) {
+        requireSdlSuccess(SDL_SetRenderDrawColor(renderer_.get(), 42, 30, 44, 255),
+                          "SDL_SetRenderDrawColor failed");
+    } else {
+        requireSdlSuccess(SDL_SetRenderDrawColor(renderer_.get(), 22, 24, 32, 255),
+                          "SDL_SetRenderDrawColor failed");
     }
 
-    if (!SDL_SetRenderDrawColor(renderer_.get(), 120, 200, 151, 255)) {
-        throw std::runtime_error(std::string("Render color failed: ") + SDL_GetError());
-    }
+    requireSdlSuccess(SDL_RenderClear(renderer_.get()), "SDL_RenderClear failed");
 
-    const double alpha = paused || snapRender_ ? 1.0 : interpolationAlpha;
+    requireSdlSuccess(SDL_SetRenderDrawColor(renderer_.get(), 120, 200, 151, 255),
+                      "SDL_SetRenderDrawColor failed");
 
-    const auto &registry = world_.registry();
-
-    registry.each<simulation::TransformComponent>(
+    (void)world_.registry().each<simulation::TransformComponent>(
         [&](core::EntityHandle, const simulation::TransformComponent &transform) {
             const double x = std::lerp(transform.previousPosition.x.toDouble(),
-                                       transform.position.x.toDouble(), alpha);
+
+                                       transform.position.x.toDouble(),
+
+                                       renderAlpha);
 
             const double y = std::lerp(transform.previousPosition.y.toDouble(),
-                                       transform.position.y.toDouble(), alpha);
 
-            const SDL_FRect rectangle{static_cast<float>(x), static_cast<float>(y), kDemoEntitySize,
-                                      kDemoEntitySize};
+                                       transform.position.y.toDouble(),
 
-            if (!SDL_RenderFillRect(renderer_.get(), &rectangle)) {
-                throw std::runtime_error(std::string("Entity rendering failed: ") + SDL_GetError());
-            }
+                                       renderAlpha);
+
+            const SDL_FRect rectangle{static_cast<float>(x), static_cast<float>(y), kEntitySize,
+                                      kEntitySize};
+
+            requireSdlSuccess(SDL_RenderFillRect(renderer_.get(), &rectangle),
+                              "SDL_RenderFillRect failed");
         });
 
-    if (!SDL_RenderPresent(renderer_.get())) {
-        throw std::runtime_error(std::string("Render present failed: ") + SDL_GetError());
-    }
-}
-
-void Application::logFrameTiming(const core::FrameTiming &timing, core::Nanoseconds elapsed) {
-    statsElapsed_ += elapsed;
-
-    ++renderedFrames_;
-
-    simulatedTicks_ += timing.executedTicks;
-
-    droppedTicks_ += timing.droppedTicks;
-
-    if (timing.deltaClamped && !timing.paused) {
-        ++clampedFrames_;
-    }
-
-    if (statsElapsed_ < kStatsInterval) {
-        return;
-    }
-
-    const double seconds = std::chrono::duration<double>(statsElapsed_).count();
-
-    const double fps = static_cast<double>(renderedFrames_) / seconds;
-
-    const double simulationRate = static_cast<double>(simulatedTicks_) / seconds;
-
-    logger_.get().debug("FPS: {:.1f} | Sim: {:.1f} Hz | "
-                        "Tick: {} | Alpha: {:.3f} | "
-                        "Entities: {} | Pools: {} | "
-                        "Dropped debt: {} | Clamped frames: {} | "
-                        "Paused: {}",
-                        fps, simulationRate, world_.currentTick().value, timing.interpolationAlpha,
-                        world_.registry().aliveCount(), world_.registry().poolCount(),
-                        droppedTicks_, clampedFrames_, timestep_.isPaused());
-
-    if (droppedTicks_ > 0 || clampedFrames_ > 0) {
-        logger_.get().warn("Simulation overload: {} dropped ticks "
-                           "of debt, {} clamped frames",
-                           droppedTicks_, clampedFrames_);
-    }
-
-    statsElapsed_ = core::Nanoseconds::zero();
-
-    renderedFrames_ = 0;
-    simulatedTicks_ = 0;
-    droppedTicks_ = 0;
-    clampedFrames_ = 0;
+    requireSdlSuccess(SDL_RenderPresent(renderer_.get()), "SDL_RenderPresent failed");
 }
 
 void Application::togglePause() {
-    timestep_.setPaused(!timestep_.isPaused());
+    const bool paused = !timestep_.isPaused();
+
+    timestep_.setPaused(paused);
 
     pauseChanged_ = true;
 
     snapRender_ = true;
 
-    logger_.get().info("Simulation {} at tick {}", timestep_.isPaused() ? "paused" : "resumed",
-                       world_.currentTick().value);
+    logger_.get().info("Simulation {}", paused ? "paused" : "resumed");
+}
+
+void Application::logFrameTiming(const core::FrameTiming &timing, core::Nanoseconds elapsed) {
+    statsElapsed_ += elapsed;
+
+    ++frameCount_;
+
+    tickCount_ += timing.executedTicks;
+
+    droppedTickCount_ += timing.droppedTicks;
+
+    if (timing.deltaClamped) {
+        ++clampedFrameCount_;
+    }
+
+    if (timing.droppedTicks > 0) {
+        logger_.get().warn("Simulation overload: "
+                           "executed={}, dropped={}",
+                           timing.executedTicks, timing.droppedTicks);
+    }
+
+    if (statsElapsed_ < kStatisticsInterval) {
+        return;
+    }
+
+    const double seconds = std::chrono::duration<double>(statsElapsed_).count();
+
+    const double fps = static_cast<double>(frameCount_) / seconds;
+
+    const double simulationFrequency = static_cast<double>(tickCount_) / seconds;
+
+    logger_.get().info("Performance: "
+                       "FPS={:.2f}, "
+                       "simulation={:.2f} Hz, "
+                       "ticks={}, "
+                       "dropped={}, "
+                       "clamped={}, "
+                       "entities={}, "
+                       "paused={}, "
+                       "gamepads={}",
+                       fps, simulationFrequency, tickCount_, droppedTickCount_, clampedFrameCount_,
+                       world_.registry().aliveCount(), timestep_.isPaused(),
+                       inputAdapter_->gamepadCount());
+
+    statsElapsed_ = core::Nanoseconds::zero();
+
+    frameCount_ = 0;
+
+    tickCount_ = 0;
+
+    droppedTickCount_ = 0;
+
+    clampedFrameCount_ = 0;
 }
 
 } // namespace thj::application
