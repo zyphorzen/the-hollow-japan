@@ -4,9 +4,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
 #include <stdexcept>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -236,11 +236,9 @@ TEST_CASE("ECS query supports const correct iteration", "[unit][ecs][query]") {
 
     const auto &readOnly = std::as_const(registry);
 
-    const auto count = readOnly.each<Position, Health>([&](EntityHandle current, auto &p, auto &h) {
-        STATIC_REQUIRE(std::is_same_v<decltype(p), const Position &>);
-
-        STATIC_REQUIRE(std::is_same_v<decltype(h), const Health &>);
-
+    const auto callback = [&]<typename P, typename H>(EntityHandle current, P &p, H &h)
+        requires std::same_as<P, const Position> && std::same_as<H, const Health>
+    {
         CHECK(current == entity);
 
         CHECK(p.x == 10);
@@ -248,7 +246,9 @@ TEST_CASE("ECS query supports const correct iteration", "[unit][ecs][query]") {
         CHECK(h.current == 75);
 
         CHECK(readOnly.isIterating());
-    });
+    };
+
+    const auto count = readOnly.each<Position, Health>(callback);
 
     CHECK(count == 1);
     CHECK_FALSE(registry.isIterating());
