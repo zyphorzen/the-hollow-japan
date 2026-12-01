@@ -2,6 +2,7 @@
 #include "input/InputSystem.hpp"
 
 #include "input/ActionContextResolver.hpp"
+#include "input/InputContext.hpp"
 
 #include <algorithm>
 #include <array>
@@ -272,5 +273,17 @@ void InputSystem::discardTransitions() noexcept {
 const PhysicalInputState &InputSystem::physical() const noexcept { return physical_; }
 
 const ActionMap &InputSystem::actionMap() const noexcept { return map_; }
+
+ActionState InputSystem::consumeGlobal(InputAction action) noexcept {
+    if (!isGlobalAction(action)) {
+        return {};
+    }
+
+    const auto state = tracker_.get(action);
+
+    tracker_.discardTransitions(action);
+
+    return state;
+}
 
 } // namespace thj::input

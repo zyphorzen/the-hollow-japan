@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include "core/logging/Logger.hpp"
@@ -44,7 +43,9 @@ class Application final {
 
     void processEvents();
 
-    void initializeSimulationDemo();
+    void processGlobalActions();
+
+    void initializePlayer();
 
     void fixedUpdate(core::SimulationTick tick);
 

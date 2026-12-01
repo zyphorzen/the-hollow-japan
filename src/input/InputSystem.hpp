@@ -70,6 +70,8 @@ class InputSystem final {
 
     [[nodiscard]] ActionState get(InputAction action) const noexcept;
 
+    [[nodiscard]] ActionState consumeGlobal(InputAction action) noexcept;
+
     [[nodiscard]] InputFrame pending() const noexcept;
 
     [[nodiscard]] InputFrame consume(core::SimulationTick tick);

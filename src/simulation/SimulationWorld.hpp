@@ -3,7 +3,9 @@
 #include "core/time/SimulationTime.hpp"
 #include "ecs/CommandBuffer.hpp"
 #include "ecs/Registry.hpp"
+#include "input/InputAction.hpp"
 
+#include <cstddef>
 #include <utility>
 
 namespace thj::simulation {
@@ -37,23 +39,25 @@ class SimulationWorld final {
     template <typename Target> void queueDestroy(Target target) {
         requireRecordingAllowed();
 
-        commands_.destroy(std::move(target));
+        commands_.destroy(target);
     }
 
     template <ecs::ComponentType T, typename Target, typename... Args>
     void queueEmplace(Target target, Args &&...args) {
         requireRecordingAllowed();
 
-        commands_.emplace<T>(std::move(target), std::forward<Args>(args)...);
+        commands_.emplace<T>(target, std::forward<Args>(args)...);
     }
 
     template <ecs::ComponentType T, typename Target> void queueRemove(Target target) {
         requireRecordingAllowed();
 
-        commands_.remove<T>(std::move(target));
+        commands_.remove<T>(target);
     }
 
     [[nodiscard]] TickReport step(core::SimulationTick tick);
+
+    [[nodiscard]] TickReport step(core::SimulationTick tick, const input::InputFrame &frame);
 
     [[nodiscard]] const ecs::Registry &registry() const noexcept;
 

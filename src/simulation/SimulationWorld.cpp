@@ -2,6 +2,7 @@
 
 #include "simulation/systems/LifetimeSystem.hpp"
 #include "simulation/systems/MovementSystem.hpp"
+#include "simulation/systems/PlayerInputSystem.hpp"
 
 #include <stdexcept>
 
@@ -16,16 +17,24 @@ SimulationWorld::DeferredEntity SimulationWorld::queueCreate() {
 }
 
 TickReport SimulationWorld::step(core::SimulationTick tick) {
+    input::InputFrame neutral;
+
+    neutral.tick = tick;
+
+    return step(tick, neutral);
+}
+
+TickReport SimulationWorld::step(core::SimulationTick tick, const input::InputFrame &frame) {
     if (failed_) {
-        throw std::logic_error("Simulation world has failed");
+        throw std::logic_error("Simulation world is in failed state");
     }
 
     if (stepping_) {
-        throw std::logic_error("Reentrant simulation step");
+        throw std::logic_error("Simulation world is already stepping");
     }
 
     if (registry_.isIterating()) {
-        throw std::logic_error("Cannot step during active ECS iteration");
+        throw std::logic_error("Cannot step during registry iteration");
     }
 
     const auto expected = currentTick_.next();
@@ -38,16 +47,22 @@ TickReport SimulationWorld::step(core::SimulationTick tick) {
         throw std::invalid_argument("Simulation ticks must be sequential");
     }
 
+    if (frame.tick != tick) {
+        throw std::invalid_argument("Input frame tick does not match simulation tick");
+    }
+
     stepping_ = true;
 
     try {
-        TickReport report{};
+        TickReport report;
 
         report.tick = tick;
 
         report.beginBarrier = commands_.playback();
 
         report.beginBarrier.rethrowIfFailed();
+
+        PlayerInputSystem::update(registry_, frame);
 
         MovementSystem::update(registry_);
 
@@ -83,11 +98,11 @@ std::size_t SimulationWorld::pendingCommands() const noexcept { return commands_
 
 void SimulationWorld::requireRecordingAllowed() const {
     if (failed_) {
-        throw std::logic_error("Cannot record commands in a failed world");
+        throw std::logic_error("Cannot record commands in failed world");
     }
 
     if (stepping_) {
-        throw std::logic_error("External command recording during simulation step");
+        throw std::logic_error("Cannot record external commands while stepping");
     }
 }
 

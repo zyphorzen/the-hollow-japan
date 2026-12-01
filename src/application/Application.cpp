@@ -1,7 +1,7 @@
-
 #include "application/Application.hpp"
 
 #include "core/math/FixedPoint.hpp"
+#include "input/InputContext.hpp"
 #include "simulation/Components.hpp"
 
 #include <SDL3/SDL.h>
@@ -99,7 +99,11 @@ Application::Application(core::Logger &logger) : logger_(logger) {
 
     logger_.get().info("Simulation frequency: {} Hz", core::kSimulationHz);
 
-    initializeSimulationDemo();
+    initializePlayer();
+
+    logger_.get().info("Controls: WASD / arrows / left stick, "
+                       "Ctrl = sneak, Shift = run, Alt = sprint, "
+                       "Q = tactical pause, Escape = exit");
 
     logger_.get().info("Application initialization completed");
 }
@@ -112,7 +116,8 @@ int Application::run() {
     while (running_) {
         const auto currentTime = core::MonotonicClock::now();
 
-        auto elapsed = std::chrono::duration_cast<core::Nanoseconds>(currentTime - previousTime);
+        const auto elapsed =
+            std::chrono::duration_cast<core::Nanoseconds>(currentTime - previousTime);
 
         previousTime = currentTime;
 
@@ -122,13 +127,21 @@ int Application::run() {
             break;
         }
 
+        processGlobalActions();
+
+        if (!running_) {
+            break;
+        }
+
+        auto simulationElapsed = elapsed;
+
         if (pauseChanged_) {
-            elapsed = core::Nanoseconds::zero();
+            simulationElapsed = core::Nanoseconds::zero();
 
             pauseChanged_ = false;
         }
 
-        timestep_.beginFrame(elapsed);
+        timestep_.beginFrame(simulationElapsed);
 
         while (timestep_.hasPendingTick()) {
             const auto tick = timestep_.nextTick();
@@ -158,12 +171,9 @@ void Application::processEvents() {
     SDL_Event event{};
 
     while (SDL_PollEvent(&event)) {
+        (void)inputAdapter_->processEvent(event);
 
-        const bool inputAccepted = inputAdapter_->processEvent(event);
-
-        if (event.type == SDL_EVENT_KEY_DOWN && !inputAccepted) {
-            continue;
-        }
+        auto &controls = inputAdapter_->inputSystem();
 
         switch (event.type) {
         case SDL_EVENT_QUIT:
@@ -177,26 +187,6 @@ void Application::processEvents() {
 
             break;
 
-        case SDL_EVENT_KEY_DOWN:
-            if (event.key.repeat) {
-                break;
-            }
-
-            switch (event.key.scancode) {
-            case SDL_SCANCODE_ESCAPE:
-                running_ = false;
-                break;
-
-            case SDL_SCANCODE_Q:
-                togglePause();
-                break;
-
-            default:
-                break;
-            }
-
-            break;
-
         case SDL_EVENT_WINDOW_RESIZED:
             if (event.window.windowID == inputAdapter_->windowId()) {
                 logger_.get().info("Window resized: {}x{}", event.window.data1, event.window.data2);
@@ -206,6 +196,9 @@ void Application::processEvents() {
 
         case SDL_EVENT_WINDOW_FOCUS_LOST:
             if (event.window.windowID == inputAdapter_->windowId()) {
+
+                controls.discardTransitions();
+
                 logger_.get().info("Window focus lost");
             }
 
@@ -225,36 +218,64 @@ void Application::processEvents() {
         if (!running_) {
             break;
         }
+
+        processGlobalActions();
+
+        if (!running_) {
+            break;
+        }
     }
 }
 
-void Application::initializeSimulationDemo() {
+void Application::processGlobalActions() {
+    using input::InputAction;
+
+    auto &controls = inputAdapter_->inputSystem();
+
+    const auto menu = controls.consumeGlobal(InputAction::Menu);
+
+    const auto tacticalPause = controls.consumeGlobal(InputAction::TacticalPause);
+
+    if (menu.pressed) {
+        running_ = false;
+
+        return;
+    }
+
+    if (tacticalPause.pressed) {
+        togglePause();
+    }
+}
+
+void Application::initializePlayer() {
     using core::FixedPoint;
 
-    using simulation::LifetimeComponent;
+    using simulation::PlayerControlledComponent;
     using simulation::TransformComponent;
     using simulation::VelocityComponent;
 
     const auto entity = world_.queueCreate();
 
-    const core::Position2 position{FixedPoint::fromPixels(32), FixedPoint::fromPixels(64)};
+    const core::Position2 position{FixedPoint::fromPixels(kWindowWidth / 2 - 8),
+
+                                   FixedPoint::fromPixels(kWindowHeight / 2 - 8)};
 
     world_.queueEmplace<TransformComponent>(entity, TransformComponent{position, position});
 
-    world_.queueEmplace<VelocityComponent>(
-        entity, VelocityComponent{FixedPoint::fromPixels(40), FixedPoint::fromPixels(0), 0, 0});
+    world_.queueEmplace<VelocityComponent>(entity, VelocityComponent{});
 
-    world_.queueEmplace<LifetimeComponent>(entity, LifetimeComponent{600});
+    world_.queueEmplace<PlayerControlledComponent>(entity, PlayerControlledComponent{});
 
-    logger_.get().info("Simulation demo queued: "
-                       "position=(32,64), "
-                       "velocity=(40,0), "
-                       "lifetime=600 ticks");
+    logger_.get().info("Local player queued at ({}, {})", position.x.floorPixels(),
+                       position.y.floorPixels());
 }
 
 void Application::fixedUpdate(core::SimulationTick tick) {
+    auto &controls = inputAdapter_->inputSystem();
 
-    const auto report = world_.step(tick);
+    const auto frame = controls.consume(tick);
+
+    const auto report = world_.step(tick, frame);
 
     snapRender_ = false;
 
@@ -269,7 +290,6 @@ void Application::fixedUpdate(core::SimulationTick tick) {
 }
 
 void Application::render(double alpha) {
-
     const double renderAlpha = timestep_.isPaused() || snapRender_ ? 1.0 : alpha;
 
     if (timestep_.isPaused()) {
@@ -288,16 +308,10 @@ void Application::render(double alpha) {
     (void)world_.registry().each<simulation::TransformComponent>(
         [&](core::EntityHandle, const simulation::TransformComponent &transform) {
             const double x = std::lerp(transform.previousPosition.x.toDouble(),
-
-                                       transform.position.x.toDouble(),
-
-                                       renderAlpha);
+                                       transform.position.x.toDouble(), renderAlpha);
 
             const double y = std::lerp(transform.previousPosition.y.toDouble(),
-
-                                       transform.position.y.toDouble(),
-
-                                       renderAlpha);
+                                       transform.position.y.toDouble(), renderAlpha);
 
             const SDL_FRect rectangle{static_cast<float>(x), static_cast<float>(y), kEntitySize,
                                       kEntitySize};
@@ -310,7 +324,23 @@ void Application::render(double alpha) {
 }
 
 void Application::togglePause() {
+    using input::InputContext;
+
+    auto &controls = inputAdapter_->inputSystem();
+
     const bool paused = !timestep_.isPaused();
+
+    if (paused) {
+        if (!controls.pushContext(InputContext::TacticalPause)) {
+            throw std::logic_error("Cannot activate tactical pause context");
+        }
+    } else {
+        if (!controls.popContext(InputContext::TacticalPause)) {
+            throw std::logic_error("Cannot deactivate tactical pause context");
+        }
+    }
+
+    controls.discardTransitions();
 
     timestep_.setPaused(paused);
 
@@ -350,15 +380,10 @@ void Application::logFrameTiming(const core::FrameTiming &timing, core::Nanoseco
 
     const double simulationFrequency = static_cast<double>(tickCount_) / seconds;
 
-    logger_.get().info("Performance: "
-                       "FPS={:.2f}, "
-                       "simulation={:.2f} Hz, "
-                       "ticks={}, "
-                       "dropped={}, "
-                       "clamped={}, "
-                       "entities={}, "
-                       "paused={}, "
-                       "gamepads={}",
+    logger_.get().info("Performance: FPS={:.2f}, "
+                       "simulation={:.2f} Hz, ticks={}, "
+                       "dropped={}, clamped={}, entities={}, "
+                       "paused={}, gamepads={}",
                        fps, simulationFrequency, tickCount_, droppedTickCount_, clampedFrameCount_,
                        world_.registry().aliveCount(), timestep_.isPaused(),
                        inputAdapter_->gamepadCount());
@@ -366,11 +391,8 @@ void Application::logFrameTiming(const core::FrameTiming &timing, core::Nanoseco
     statsElapsed_ = core::Nanoseconds::zero();
 
     frameCount_ = 0;
-
     tickCount_ = 0;
-
     droppedTickCount_ = 0;
-
     clampedFrameCount_ = 0;
 }
 
