@@ -2,13 +2,9 @@ find_package(Catch2 3 CONFIG REQUIRED)
 
 add_executable(thj_tests
     unit/core/logging/LoggerTests.cpp
-
     unit/core/TypesTests.cpp
-
     unit/core/math/FixedPointTests.cpp
-
     unit/core/world/CoordinatesTests.cpp
-
     unit/core/time/SimulationTimeTests.cpp
     unit/core/time/FixedTimestepTests.cpp
 
@@ -18,14 +14,17 @@ add_executable(thj_tests
     unit/ecs/RegistryTests.cpp
     unit/ecs/QueryTests.cpp
     unit/ecs/CommandBufferTests.cpp
+    unit/ecs/EntityGenerationTests.cpp
+    unit/ecs/EcsInvariantTests.cpp
 
     unit/simulation/MovementSystemTests.cpp
     unit/simulation/LifetimeSystemTests.cpp
     unit/simulation/SimulationWorldTests.cpp
-
-    unit/ecs/EntityGenerationTests.cpp
-    unit/ecs/EcsInvariantTests.cpp
     unit/simulation/DeterministicReplayTests.cpp
+
+    unit/input/InputTypesTests.cpp
+    unit/input/InputActionTests.cpp
+    unit/input/InputMathTests.cpp
 )
 
 target_include_directories(thj_tests PRIVATE
