@@ -85,6 +85,8 @@ add_library(thj_core STATIC
     src/simulation/SimulationWorld.cpp
     src/simulation/systems/MovementSystem.cpp
     src/simulation/systems/LifetimeSystem.cpp
+
+    src/input/PhysicalInputState.cpp
 )
 
 target_include_directories(thj_core PUBLIC

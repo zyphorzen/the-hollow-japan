@@ -25,6 +25,7 @@ add_executable(thj_tests
     unit/input/InputTypesTests.cpp
     unit/input/InputActionTests.cpp
     unit/input/InputMathTests.cpp
+    unit/input/PhysicalInputStateTests.cpp
 )
 
 target_include_directories(thj_tests PRIVATE
