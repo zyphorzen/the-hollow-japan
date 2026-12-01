@@ -32,6 +32,9 @@ add_executable(thj_tests
     unit/input/ActionTransitionTrackerTests.cpp
     unit/input/InputSystemTests.cpp
     unit/input/InputTickIntegrationTests.cpp
+    unit/input/InputContextStackTests.cpp
+    unit/input/ActionContextResolverTests.cpp
+    unit/input/InputContextIntegrationTests.cpp
 )
 
 target_include_directories(thj_tests PRIVATE

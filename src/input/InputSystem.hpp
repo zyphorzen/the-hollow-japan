@@ -3,10 +3,12 @@
 
 #include "input/ActionMap.hpp"
 #include "input/ActionTransitionTracker.hpp"
+#include "input/InputContextStack.hpp"
 #include "input/PhysicalInputState.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace thj::input {
 
@@ -52,6 +54,20 @@ class InputSystem final {
 
     void setActionMap(ActionMap map) noexcept;
 
+    bool pushContext(InputContext context);
+
+    bool popContext();
+
+    bool popContext(InputContext expected);
+
+    void resetContexts();
+
+    [[nodiscard]] const InputContextStack &contexts() const noexcept;
+
+    [[nodiscard]] bool isSuppressed(InputControl control) const noexcept;
+
+    [[nodiscard]] std::size_t suppressedCount() const noexcept;
+
     [[nodiscard]] ActionState get(InputAction action) const noexcept;
 
     [[nodiscard]] InputFrame pending() const noexcept;
@@ -67,6 +83,10 @@ class InputSystem final {
     [[nodiscard]] const ActionMap &actionMap() const noexcept;
 
   private:
+    void applyContexts(InputContextStack next);
+
+    void releaseNeutralSuppressions() noexcept;
+
     void refreshActions() noexcept;
 
     PhysicalInputState physical_{};
@@ -74,6 +94,10 @@ class InputSystem final {
     ActionMap map_{};
 
     ActionTransitionTracker tracker_{};
+
+    InputContextStack contexts_{};
+
+    std::vector<InputControl> suppressedControls_;
 };
 
 } // namespace thj::input

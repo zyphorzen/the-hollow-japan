@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include "input/ActionBinding.hpp"
@@ -6,6 +5,7 @@
 #include "input/PhysicalInputState.hpp"
 
 #include <cstddef>
+#include <span>
 #include <vector>
 
 namespace thj::input {
@@ -44,6 +44,8 @@ class ActionMap final {
     [[nodiscard]] std::vector<ActionBinding> bindingsFor(InputAction action) const;
 
     [[nodiscard]] std::vector<ActionBinding> bindings() const;
+
+    [[nodiscard]] std::span<const ActionBinding> bindingView() const noexcept { return bindings_; }
 
     [[nodiscard]] InputValue evaluate(InputAction action,
                                       const PhysicalInputState &physical) const noexcept;

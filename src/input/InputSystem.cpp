@@ -1,14 +1,29 @@
 
 #include "input/InputSystem.hpp"
 
+#include "input/ActionContextResolver.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <utility>
 
 namespace thj::input {
 
 InputSystem::InputSystem(ActionMap map) : map_(std::move(map)) { refreshActions(); }
 
+void InputSystem::releaseNeutralSuppressions() noexcept {
+    std::erase_if(suppressedControls_, [this](InputControl control) {
+        return !ActionContextResolver::controlActive(control, map_, physical_);
+    });
+}
+
 void InputSystem::refreshActions() noexcept {
-    const auto snapshot = map_.capture(tracker_.currentTick(), physical_);
+
+    releaseNeutralSuppressions();
+
+    const auto snapshot = ActionContextResolver::capture(tracker_.currentTick(), map_, physical_,
+                                                         contexts_, suppressedControls_);
 
     tracker_.observe(snapshot);
 }
@@ -137,12 +152,108 @@ void InputSystem::setActionMap(ActionMap map) noexcept {
     refreshActions();
 }
 
+bool InputSystem::pushContext(InputContext context) {
+    auto next = contexts_;
+
+    if (!next.push(context)) {
+        return false;
+    }
+
+    applyContexts(next);
+
+    return true;
+}
+
+bool InputSystem::popContext() {
+    auto next = contexts_;
+
+    if (!next.pop()) {
+        return false;
+    }
+
+    applyContexts(next);
+
+    return true;
+}
+
+bool InputSystem::popContext(InputContext expected) {
+    auto next = contexts_;
+
+    if (!next.pop(expected)) {
+        return false;
+    }
+
+    applyContexts(next);
+
+    return true;
+}
+
+void InputSystem::resetContexts() {
+    InputContextStack next;
+
+    applyContexts(next);
+}
+
+const InputContextStack &InputSystem::contexts() const noexcept { return contexts_; }
+
+void InputSystem::applyContexts(InputContextStack next) {
+    if (contexts_ == next) {
+        return;
+    }
+
+    auto nextSuppressed = suppressedControls_;
+
+    std::array<bool, kActionCount> changedActions{};
+
+    for (const auto &binding : map_.bindingView()) {
+        const auto previousOwner = ActionContextResolver::owner(binding, map_, contexts_);
+
+        const auto nextOwner = ActionContextResolver::owner(binding, map_, next);
+
+        if (previousOwner == nextOwner) {
+            continue;
+        }
+
+        changedActions[actionIndex(binding.action)] = true;
+
+        const auto control = binding.control;
+
+        if (!ActionContextResolver::controlActive(control, map_, physical_)) {
+            continue;
+        }
+
+        const auto it = std::find(nextSuppressed.begin(), nextSuppressed.end(), control);
+
+        if (it == nextSuppressed.end()) {
+            nextSuppressed.push_back(control);
+        }
+    }
+
+    contexts_ = next;
+
+    suppressedControls_.swap(nextSuppressed);
+
+    for (std::size_t index = 1; index < kActionCount; ++index) {
+        if (changedActions[index]) {
+            tracker_.discardPressed(static_cast<InputAction>(index));
+        }
+    }
+
+    refreshActions();
+}
+
+bool InputSystem::isSuppressed(InputControl control) const noexcept {
+    return std::find(suppressedControls_.begin(), suppressedControls_.end(), control) !=
+           suppressedControls_.end();
+}
+
+std::size_t InputSystem::suppressedCount() const noexcept { return suppressedControls_.size(); }
+
 ActionState InputSystem::get(InputAction action) const noexcept { return tracker_.get(action); }
 
 InputFrame InputSystem::pending() const noexcept { return tracker_.pending(); }
 
 InputFrame InputSystem::consume(core::SimulationTick tick) {
-
     auto frame = tracker_.consume(tick);
 
     physical_.clearTransitions();

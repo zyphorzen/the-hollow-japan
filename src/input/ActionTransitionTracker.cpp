@@ -1,4 +1,3 @@
-
 #include "input/ActionTransitionTracker.hpp"
 
 #include <cstddef>
@@ -56,4 +55,28 @@ core::SimulationTick ActionTransitionTracker::currentTick() const noexcept { ret
 
 void ActionTransitionTracker::discardTransitions() noexcept { pending_.clearTransitions(); }
 
+void ActionTransitionTracker::discardTransitions(InputAction action) noexcept {
+    if (!isValidAction(action)) {
+        return;
+    }
+
+    auto state = pending_.get(action);
+
+    state.pressed = false;
+    state.released = false;
+
+    (void)pending_.set(action, state);
+}
+
+void ActionTransitionTracker::discardPressed(InputAction action) noexcept {
+    if (!isValidAction(action)) {
+        return;
+    }
+
+    auto state = pending_.get(action);
+
+    state.pressed = false;
+
+    (void)pending_.set(action, state);
+}
 } // namespace thj::input

@@ -91,6 +91,8 @@ add_library(thj_core STATIC
     src/input/DefaultBindings.cpp
     src/input/ActionTransitionTracker.cpp
     src/input/InputSystem.cpp
+    src/input/InputContextStack.cpp
+    src/input/ActionContextResolver.cpp
 )
 
 target_include_directories(thj_core PUBLIC

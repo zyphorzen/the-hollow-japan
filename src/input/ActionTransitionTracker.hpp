@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include "core/time/SimulationTime.hpp"
@@ -30,6 +29,10 @@ class ActionTransitionTracker final {
     [[nodiscard]] core::SimulationTick currentTick() const noexcept;
 
     void discardTransitions() noexcept;
+
+    void discardTransitions(InputAction action) noexcept;
+
+    void discardPressed(InputAction action) noexcept;
 
   private:
     InputFrame pending_{};
