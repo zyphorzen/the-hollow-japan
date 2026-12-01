@@ -1,4 +1,3 @@
-
 #include "simulation/SimulationWorld.hpp"
 
 #include "core/time/FixedTimestep.hpp"
