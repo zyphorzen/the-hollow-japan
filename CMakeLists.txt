@@ -89,6 +89,8 @@ add_library(thj_core STATIC
     src/input/PhysicalInputState.cpp
     src/input/ActionMap.cpp
     src/input/DefaultBindings.cpp
+    src/input/ActionTransitionTracker.cpp
+    src/input/InputSystem.cpp
 )
 
 target_include_directories(thj_core PUBLIC

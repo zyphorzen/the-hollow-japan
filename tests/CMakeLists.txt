@@ -29,6 +29,9 @@ add_executable(thj_tests
     unit/input/ActionBindingTests.cpp
     unit/input/ActionMapTests.cpp
     unit/input/DefaultBindingsTests.cpp
+    unit/input/ActionTransitionTrackerTests.cpp
+    unit/input/InputSystemTests.cpp
+    unit/input/InputTickIntegrationTests.cpp
 )
 
 target_include_directories(thj_tests PRIVATE
